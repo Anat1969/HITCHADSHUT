@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import TopBar from '../components/TopBar'
-import CityMap3D, { STAGE_COLOR, type CityColor, type CityPlan, type CityTwinModel, type CityView } from '../components/CityMap3D'
+import CityMap3D, { type CityPlan, type CityTwinModel, type CityView } from '../components/CityMap3D'
 import { supabase } from '../lib/supabase'
 import { LAND_USE, STATUS_LABEL } from '../lib/labels'
 import type { ProjectStatus } from '../lib/types'
@@ -18,18 +18,11 @@ const ICON_FULL = 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'
 const ICON_EXIT = 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5'
 const ICON_SUMMARY = 'M5 7h14M5 12h14M5 17h9'
 
+// The same three modes and words as the PLANS-GH entry page (ענת, 01.12.2026).
 const VIEWS: { id: CityView; label: string; note: string }[] = [
-  { id: 'today', label: 'קיים', note: 'המבנים של היום, כולל אלה שהתוכניות עתידות להרוס. הקו הכחול הוא הגבול של כל תוכנית.' },
-  {
-    id: 'approved',
-    label: 'מאושר',
-    note: 'התוכניות שכבר אושרו (כולל היתר ובביצוע) נבנות על המפה, והמבנים שהן הורסות יורדים. הנפחים הם הערכה לפי טבלת הזכויות.',
-  },
-  {
-    id: 'all',
-    label: 'בתכנון',
-    note: 'נוספות גם התוכניות שעוד לא אושרו, באפור שקוף ובקו מקווקו. הן עוד יכולות להשתנות.',
-  },
+  { id: 'today', label: 'היום', note: 'המבנים הקיימים, באפור. מה שמתוכנן מופיע לבן ושקוף מאוד.' },
+  { id: 'planned', label: 'מתוכנן', note: 'התב"ע: כל הנפחים בצבע הייעוד, לפי מקרא התשריטים במבא"ת. מאושר אטום, בתכנון שקוף. הנפחים הם הערכה לפי טבלת הזכויות.' },
+  { id: 'after', label: 'אחרי', note: 'תוכניות הבינוי: המבנים המאושרים והמודלים של תוכניות הבינוי עם חזיתות, להמחשה. מה שעוד בתכנון באפור שקוף.' },
 ]
 
 const fmt = (n: number) => n.toLocaleString('he-IL')
@@ -54,8 +47,7 @@ function totals(plans: CityPlan[]): Totals {
 
 export default function CityTwin() {
   const [params, setParams] = useSearchParams()
-  const view = (VIEWS.find((v) => v.id === params.get('view'))?.id ?? 'all') as CityView
-  const color: CityColor = params.get('color') === 'use' ? 'use' : 'stage'
+  const view = (VIEWS.find((v) => v.id === params.get('view'))?.id ?? 'after') as CityView
   const [twin, setTwin] = useState<CityTwinModel | null>(null)
   const [error, setError] = useState(false)
   const [picked, setPicked] = useState<string | null>(params.get('focus'))
@@ -138,7 +130,7 @@ export default function CityTwin() {
         <span>מצב</span>
         <div className="city-seg">
           {VIEWS.map((v) => (
-            <button key={v.id} type="button" title={v.note} aria-pressed={view === v.id} onClick={() => set('view', v.id === 'all' ? null : v.id)}>
+            <button key={v.id} type="button" title={v.note} aria-pressed={view === v.id} onClick={() => set('view', v.id === 'after' ? null : v.id)}>
               {v.label}
             </button>
           ))}
@@ -152,17 +144,6 @@ export default function CityTwin() {
           </button>
           <button type="button" aria-pressed={showBuilding} onClick={() => set('building', showBuilding ? '0' : null)} title={`מאפליקציית תוכניות הבינוי: ${PLANS_APP_URL}`}>
             תוכניות בינוי
-          </button>
-        </div>
-      </div>
-      <div className="city-group" role="group" aria-label="צבע">
-        <span>צבע</span>
-        <div className="city-seg">
-          <button type="button" aria-pressed={color === 'stage'} onClick={() => set('color', null)}>
-            שלב
-          </button>
-          <button type="button" aria-pressed={color === 'use'} onClick={() => set('color', 'use')}>
-            ייעוד
           </button>
         </div>
       </div>
@@ -192,32 +173,42 @@ export default function CityTwin() {
           תוכנית בינוי, נפח לפי טבלה 5 (הערכה)
         </li>
       )}
-      {color === 'stage' ? (
+      {view === 'today' && (
         <>
           <li>
             <i style={{ background: '#D2D2D0' }} />
             קיים
           </li>
-          {view !== 'today' && (
-            <li>
-              <i style={{ background: STAGE_COLOR.approved }} />
-              מאושר
-            </li>
-          )}
-          {view === 'all' && (
-            <li>
-              <i style={{ background: STAGE_COLOR.planning, opacity: 0.78 }} />
-              בתכנון
-            </li>
-          )}
+          <li>
+            <i style={{ background: '#FFFFFF', outline: '1px solid #D2D2D0' }} />
+            מתוכנן (שקוף)
+          </li>
         </>
-      ) : (
+      )}
+      {view === 'planned' &&
         usesInModel.map((k) => (
           <li key={k}>
             <i style={{ background: LAND_USE[k].color }} />
             {LAND_USE[k].label}
           </li>
-        ))
+        ))}
+      {view === 'planned' && (
+        <li title="מאושר אטום, בתכנון שקוף עם קו כחול מקווקו">
+          <i style={{ background: '#C9C7C1', opacity: 0.45, outline: '1px dashed #888' }} />
+          בתכנון (שקוף)
+        </li>
+      )}
+      {view === 'after' && (
+        <>
+          <li title="חזית להמחשה: קיר, חלונות ומרפסות. לא התכנון של הבניין">
+            <i style={{ background: 'repeating-linear-gradient(180deg,#F3F0EA 0 3px,#53606C 3px 7px)' }} />
+            מאושר (חזית להמחשה)
+          </li>
+          <li>
+            <i style={{ background: '#9C9B97', opacity: 0.5 }} />
+            בתכנון
+          </li>
+        </>
       )}
     </ul>
   )
@@ -244,7 +235,7 @@ export default function CityTwin() {
 
       <div ref={stageRef} className={`city-stage${full ? ' is-full' : ''}${summaryOpen ? ' has-summary' : ''}`}>
         {twin ? (
-          <CityMap3D twin={twin} view={view} color={color} focus={picked} onPick={setPicked} buildingPlans={showBuilding ? buildingPlans : []} showRenewal={showRenewal} />
+          <CityMap3D twin={twin} view={view} focus={picked} onPick={setPicked} buildingPlans={showBuilding ? buildingPlans : []} showRenewal={showRenewal} />
         ) : (
           <div className="city-map city-wait">{error ? 'מודל העיר אינו זמין כרגע' : 'טוען את מודל העיר...'}</div>
         )}
