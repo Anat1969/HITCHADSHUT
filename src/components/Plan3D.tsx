@@ -7,6 +7,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { PlanModel } from '../lib/types'
 import { bboxOf } from '../lib/geo'
+import { facadeImage } from '../lib/facade'
 import { landUseColor } from '../lib/mapColors'
 
 export type ViewMode = 'today' | 'allowed' | 'after'
@@ -56,6 +57,7 @@ export default function Plan3D({ model, mode, selectedLot, onSelectLot }: Props)
     const std = applyMapLibre(map)
 
     map.on('load', () => {
+      if (!map.hasImage('facade')) map.addImage('facade', facadeImage())
       map.setLight({ anchor: 'map', position: [1.4, 215, 35], color: '#FFFFFF', intensity: 0.42 })
       map.addSource('context', { type: 'geojson', data: model.context })
       map.addSource('boundary', { type: 'geojson', data: model.boundary })
@@ -134,6 +136,15 @@ export default function Plan3D({ model, mode, selectedLot, onSelectLot }: Props)
         },
       })
 
+      // roofs over the facade in "after" (the pattern also lands on the tops)
+      map.addLayer({
+        id: 'tower-roof',
+        type: 'fill-extrusion',
+        source: 'massing',
+        filter: ['in', ['get', 'kind'], ['literal', ['tower', 'podium']]],
+        layout: { visibility: 'none' },
+        paint: { 'fill-extrusion-color': '#E6E3DC', 'fill-extrusion-base': ['max', 0, ['-', ['get', 'top'], 0.3]], 'fill-extrusion-height': ['+', ['get', 'top'], 0.05] },
+      })
       map.addLayer({
         id: 'envelope',
         type: 'fill-extrusion',
@@ -188,12 +199,15 @@ export default function Plan3D({ model, mode, selectedLot, onSelectLot }: Props)
       map.setPaintProperty('tower', 'fill-extrusion-height', ['*', ['get', 'top'], g])
       map.setPaintProperty('tower', 'fill-extrusion-base', ['*', ['get', 'base'], g])
       map.setPaintProperty('envelope', 'fill-extrusion-height', ['*', ['get', 'top'], e])
-      map.setPaintProperty('envelope', 'fill-extrusion-opacity', mode === 'after' ? 0.14 : 0.3)
+      map.setPaintProperty('envelope', 'fill-extrusion-opacity', mode === 'after' ? 0.12 : 0.42)
       // Buildings to demolish stand in "today", sink while the plan rises.
       if (map.getLayer('demolish')) map.setPaintProperty('demolish', 'fill-extrusion-height', ['*', ['get', 'h'], 1 - Math.max(e, g)])
       if (k < 1) anim.current = requestAnimationFrame(step)
     }
     anim.current = requestAnimationFrame(step)
+    // Same language as the city model and PLANS-GH: "after" = the building with a facade (illustration).
+    map.setPaintProperty('tower', 'fill-extrusion-pattern', mode === 'after' ? 'facade' : undefined)
+    map.setLayoutProperty('tower-roof', 'visibility', mode === 'after' ? 'visible' : 'none')
   }, [mode, ready])
 
   // Highlight the selected lot in black.
@@ -211,7 +225,8 @@ export default function Plan3D({ model, mode, selectedLot, onSelectLot }: Props)
       '#B5B5B3',
       ['interpolate', ['linear'], ['get', 'top'], 45, '#C4C4C2', 100, '#8E8E8C'],
     ])
-    map.setPaintProperty('envelope', 'fill-extrusion-color', ['case', ['==', ['get', 'lot'], sel], '#DCDCDA', '#FFFFFF'])
+    // "מתוכנן": the TABA envelope in its land-use colour (Mavat legend, shared standard)
+    map.setPaintProperty('envelope', 'fill-extrusion-color', ['case', ['==', ['get', 'lot'], sel], '#141414', landUseColor('#FFFFFF')])
     if (map.getLayer('parcels-fill'))
       map.setPaintProperty('parcels-fill', 'fill-opacity', ['case', ['==', ['get', 'lot'], sel], 0.6, ['has', 'cat'], 0.32, 0.01])
     if (selectedLot != null) {

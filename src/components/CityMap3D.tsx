@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
-import type { Map as MlMap, ExpressionSpecification } from 'maplibre-gl'
+import type { Map as MlMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { FeatureCollection } from 'geojson'
 import { bboxOf } from '../lib/geo'
 import { applyMapLibre, LOOK, MAPLIBRE_OPTIONS } from '../lib/urban-standard/urban-standard.js'
 import { BLUE_LINE } from '../lib/labels'
+import { facadeImage } from '../lib/facade'
 import { landUseColor } from '../lib/mapColors'
 import { BUILDING_COLOR, inRing, modelFeatures, type BuildingPlan } from '../lib/buildingPlans'
 
@@ -14,9 +15,11 @@ maplibregl.setWorkerUrl(workerUrl)
 
 const BASE_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron'
 
-/** today = existing buildings; approved = + approved plans; all = + plans still in planning. */
-export type CityView = 'today' | 'approved' | 'all'
-export type CityColor = 'stage' | 'use'
+/** The three modes, the same as the PLANS-GH entry page (ענת, 01.12.2026):
+ *  today   = the city as it is, grey; what is planned shows only as a faint white ghost.
+ *  planned = the TABA: every volume in its land-use colour (Mavat legend, shared standard); approved opaque, in planning translucent.
+ *  after   = the building plans: approved volumes and the building-plan models with a facade (illustration); in planning grey and translucent. */
+export type CityView = 'today' | 'planned' | 'after'
 export type Stage = 'approved' | 'planning'
 
 export interface CityPlan {
@@ -46,7 +49,6 @@ export const STAGE_COLOR: Record<Stage, string> = { approved: '#3D3D3B', plannin
 interface Props {
   twin: CityTwinModel
   view: CityView
-  color: CityColor
   focus: string | null
   onPick: (planNumber: string | null) => void
   /** Building plans (PLANS-GH): their lots in bronze. Empty hides them. */
@@ -55,15 +57,12 @@ interface Props {
   showRenewal?: boolean
 }
 
-// Growth of each stage's volumes: 0 = not built, 1 = built.
-const stageFactor = (gA: number, gP: number): ExpressionSpecification => ['match', ['get', 'stage'], 'approved', gA, gP]
+const PLANNING_GREY = '#9C9B97'
 
-export default function CityMap3D({ twin, view, color, focus, onPick, buildingPlans = [], showRenewal = true }: Props) {
+export default function CityMap3D({ twin, view, focus, onPick, buildingPlans = [], showRenewal = true }: Props) {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
   const [ready, setReady] = useState(false)
-  const grow = useRef({ a: 0, p: 0 })
-  const anim = useRef<number | undefined>(undefined)
   const pickRef = useRef(onPick)
   pickRef.current = onPick
 
@@ -98,6 +97,7 @@ export default function CityMap3D({ twin, view, color, focus, onPick, buildingPl
 
     map.on('load', () => {
       map.setLight({ anchor: 'map', position: [1.4, 215, 35], color: '#FFFFFF', intensity: 0.42 })
+      if (!map.hasImage('facade')) map.addImage('facade', facadeImage())
       map.addSource('context', { type: 'geojson', data: twin.context })
       map.addSource('demolish', { type: 'geojson', data: twin.demolish })
       map.addSource('massing', { type: 'geojson', data: twin.massing })
@@ -154,21 +154,36 @@ export default function CityMap3D({ twin, view, color, focus, onPick, buildingPl
           source: 'massing',
           filter: ['all', ['==', ['get', 'stage'], stage], ['!=', ['get', 'replaced'], true]],
           paint: {
-            'fill-extrusion-color': STAGE_COLOR[stage],
-            'fill-extrusion-height': 0,
-            'fill-extrusion-base': 0,
-            'fill-extrusion-opacity': stage === 'approved' ? LOOK.approved.opacity! : 0.6,
+            'fill-extrusion-color': landUseColor(STAGE_COLOR[stage]),
+            'fill-extrusion-height': ['get', 'top'],
+            'fill-extrusion-base': ['coalesce', ['get', 'base'], 0],
+            'fill-extrusion-opacity': stage === 'approved' ? LOOK.approved.opacity! : LOOK.planning.opacity!,
             'fill-extrusion-vertical-gradient': true,
           },
         })
       }
+      // "After": the approved volumes with a facade.
+      map.addLayer({
+        id: 'massing-after',
+        type: 'fill-extrusion',
+        source: 'massing',
+        filter: ['all', ['==', ['get', 'stage'], 'approved'], ['!=', ['get', 'replaced'], true]],
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-extrusion-pattern': 'facade',
+          'fill-extrusion-height': ['get', 'top'],
+          'fill-extrusion-base': ['coalesce', ['get', 'base'], 0],
+          'fill-extrusion-opacity': 1,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      })
       // Overlapping plans (a city-wide plan contains the others): pick the volume under the cursor, else the smallest boundary.
       const area = (pn: string) => {
         const b = bboxOf({ type: 'FeatureCollection', features: twin.boundaries.features.filter((f) => f.properties?.plan_number === pn) })
         return b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity
       }
       const pick = (e: maplibregl.MapMouseEvent) => {
-        const hits = map.queryRenderedFeatures(e.point, { layers: ['massing-approved', 'massing-planning', 'boundary-fill'] })
+        const hits = map.queryRenderedFeatures(e.point, { layers: ['massing-approved', 'massing-planning', 'massing-after', 'boundary-fill'] })
         const vol = hits.find((f) => f.layer.id !== 'boundary-fill')
         const pns = hits.map((f) => String(f.properties?.plan_number ?? '')).filter(Boolean)
         const pn = vol?.properties?.plan_number ?? pns.sort((a, b) => area(a) - area(b))[0]
@@ -176,7 +191,7 @@ export default function CityMap3D({ twin, view, color, focus, onPick, buildingPl
         pickRef.current(pn ? String(pn) : null)
       }
       map.on('click', pick)
-      for (const id of ['massing-approved', 'massing-planning', 'boundary-fill']) {
+      for (const id of ['massing-approved', 'massing-planning', 'massing-after', 'boundary-fill']) {
         map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer'))
         map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''))
       }
@@ -191,10 +206,27 @@ export default function CityMap3D({ twin, view, color, focus, onPick, buildingPl
         source: 'building-model',
         paint: { 'fill-extrusion-color': ['case', ['==', ['get', 'prov'], 'computed'], '#D8D0BF', '#E9E2D3'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true },
       })
+      // Roofs for "after": the facade pattern also lands on the tops, so a thin light slab covers each roof.
+      for (const [id, src, filter] of [
+        ['massing-roof', 'massing', ['all', ['==', ['get', 'stage'], 'approved'], ['!=', ['get', 'replaced'], true]]],
+        ['building-roof', 'building-model', ['has', 'top']],
+      ] as const)
+        map.addLayer({
+          id,
+          type: 'fill-extrusion',
+          source: src,
+          filter: filter as maplibregl.FilterSpecification,
+          layout: { visibility: 'none' },
+          paint: {
+            'fill-extrusion-color': '#E6E3DC',
+            'fill-extrusion-base': ['max', 0, ['-', ['get', 'top'], 0.3]],
+            'fill-extrusion-height': ['+', ['get', 'top'], 0.05],
+            'fill-extrusion-opacity': 1,
+          },
+        })
       setReady(true)
     })
     return () => {
-      if (anim.current) cancelAnimationFrame(anim.current)
       ro.disconnect()
       std.unbind()
       map.remove()
@@ -202,32 +234,54 @@ export default function CityMap3D({ twin, view, color, focus, onPick, buildingPl
     }
   }, [twin])
 
-  // Views: the volumes of each stage rise, and the buildings that stage demolishes sink.
+  // The three modes. Paint transitions in MapLibre make the change soft; nothing moves, only the look.
   useEffect(() => {
     const map = mapRef.current
     if (!map || !ready) return
-    const to = { a: view === 'today' ? 0 : 1, p: view === 'all' ? 1 : 0 }
-    // The building-plan models are the future: not in today's view
-    if (map.getLayer('building-model')) map.setLayoutProperty('building-model', 'visibility', view === 'today' ? 'none' : 'visible')
-    const from = { ...grow.current }
-    const start = performance.now()
-    const ease = (x: number) => 1 - Math.pow(1 - x, 3)
-    if (anim.current) cancelAnimationFrame(anim.current)
-    const step = (now: number) => {
-      const k = ease(Math.min(1, (now - start) / 1100))
-      const a = from.a + (to.a - from.a) * k
-      const p = from.p + (to.p - from.p) * k
-      grow.current = { a, p }
-      const f = stageFactor(a, p)
-      for (const id of ['massing-approved', 'massing-planning']) {
-        map.setPaintProperty(id, 'fill-extrusion-height', ['*', ['get', 'top'], f])
-        map.setPaintProperty(id, 'fill-extrusion-base', ['*', ['coalesce', ['get', 'base'], 0], f])
+    const P = (id: string, k: string, v: unknown) => map.getLayer(id) && map.setPaintProperty(id, k as Parameters<MlMap['setPaintProperty']>[1], v as Parameters<MlMap['setPaintProperty']>[2])
+    const V = (id: string, on: boolean) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
+    const renewal = showRenewal
+    if (view === 'today') {
+      // the city as it is; what is planned is a faint white ghost (PLANS-GH: white, 0.1)
+      for (const st of ['approved', 'planning'] as Stage[]) {
+        P(`massing-${st}`, 'fill-extrusion-color', '#FFFFFF')
+        P(`massing-${st}`, 'fill-extrusion-opacity', 0.1)
+        V(`massing-${st}`, renewal)
       }
-      map.setPaintProperty('demolish', 'fill-extrusion-height', ['*', ['get', 'h'], ['-', 1, f]])
-      if (k < 1) anim.current = requestAnimationFrame(step)
+      V('massing-after', false)
+      V('massing-roof', false)
+      V('building-roof', false)
+      V('building-model', false)
+      P('demolish', 'fill-extrusion-height', ['get', 'h'])
+      P('context', 'fill-extrusion-color', '#D2D2D0')
+    } else if (view === 'planned') {
+      for (const st of ['approved', 'planning'] as Stage[]) {
+        P(`massing-${st}`, 'fill-extrusion-color', landUseColor(STAGE_COLOR[st]))
+        P(`massing-${st}`, 'fill-extrusion-opacity', st === 'approved' ? LOOK.approved.opacity! : LOOK.planning.opacity!)
+        V(`massing-${st}`, renewal)
+      }
+      V('massing-after', false)
+      V('massing-roof', false)
+      V('building-roof', false)
+      V('building-model', true)
+      P('building-model', 'fill-extrusion-pattern', undefined)
+      P('demolish', 'fill-extrusion-height', 0)
+      P('context', 'fill-extrusion-color', '#D2D2D0')
+    } else {
+      V('massing-approved', false)
+      V('massing-after', renewal)
+      V('massing-roof', renewal)
+      V('building-roof', true)
+      P('massing-planning', 'fill-extrusion-color', PLANNING_GREY)
+      P('massing-planning', 'fill-extrusion-opacity', 0.35)
+      V('massing-planning', renewal)
+      V('building-model', true)
+      P('building-model', 'fill-extrusion-pattern', 'facade')
+      P('demolish', 'fill-extrusion-height', 0)
+      // the existing city a little darker, so the new buildings stand out (as in PLANS-GH)
+      P('context', 'fill-extrusion-color', '#BDBCB8')
     }
-    anim.current = requestAnimationFrame(step)
-  }, [view, ready])
+  }, [view, ready, showRenewal])
 
   // Building plans (PLANS-GH) and the renewal plans on or off.
   useEffect(() => {
@@ -253,17 +307,9 @@ export default function CityMap3D({ twin, view, color, focus, onPick, buildingPl
       ms.setData({ type: 'FeatureCollection', features })
     }
     const vis = showRenewal ? 'visible' : 'none'
-    for (const id of ['boundary-fill', 'boundary-line', 'boundary-line-planning', 'massing-approved', 'massing-planning'])
+    for (const id of ['boundary-fill', 'boundary-line', 'boundary-line-planning'])
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis)
   }, [buildingPlans, showRenewal, ready])
-
-  // Colour by stage or by land use.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !ready) return
-    for (const stage of ['approved', 'planning'] as Stage[])
-      map.setPaintProperty(`massing-${stage}`, 'fill-extrusion-color', color === 'use' ? landUseColor(STAGE_COLOR[stage]) : STAGE_COLOR[stage])
-  }, [color, ready])
 
   // Fly to one plan.
   useEffect(() => {
