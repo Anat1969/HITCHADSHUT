@@ -27,6 +27,8 @@ export interface BuildingPlan {
 
 export const BUILDING_COLOR = '#9A6B3F' // bronze, as in PLANS-GH
 export const PLANS_APP_URL = 'https://anat1969.github.io/PLANS-GH/'
+/** The plan itself in the building plans app: opens on its page in the city twin (PLANS-GH #city=<number>&plan). */
+export const planAppUrl = (planNumber: string) => `${PLANS_APP_URL}#city=${encodeURIComponent(planNumber.replace(/^תב\/\s*/, '').trim())}&plan`
 
 const getJson = (u: string) =>
   fetch(u)

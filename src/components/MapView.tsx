@@ -7,7 +7,7 @@ import QuietBase from './QuietBase'
 import { applyLeaflet } from '../lib/urban-standard/urban-standard.js'
 import type { LonLat, Project } from '../lib/types'
 import { BLUE_LINE } from '../lib/labels'
-import { BUILDING_COLOR, PLANS_APP_URL, fmtDate, type BuildingPlan } from '../lib/buildingPlans'
+import { BUILDING_COLOR, planAppUrl, fmtDate, type BuildingPlan } from '../lib/buildingPlans'
 import { ASHDOD_BOUNDS, ASHDOD_CENTER, bboxOf } from '../lib/geo'
 
 // The red arrow that points at the plan in focus, and slides from plan to plan (css transition on .plan-arrow).
@@ -129,9 +129,12 @@ export default function MapView({
         />
       ))}
 
-      {buildingPlans?.map((bp) => (
-        <BuildingLayer key={bp.plan_number} plan={bp} />
-      ))}
+      {/* Building plans above the renewal plans (ענת, 01.12.2026): a big blue line must not cover them, so each one stays clickable. */}
+      <Pane name="building-front" style={{ zIndex: 450 }}>
+        {buildingPlans?.map((bp) => (
+          <BuildingLayer key={bp.plan_number} plan={bp} />
+        ))}
+      </Pane>
       {arrowAt && <Marker position={arrowAt} icon={arrowIcon} interactive={false} zIndexOffset={1000} />}
 
       {me && (
@@ -309,7 +312,7 @@ function BuildingLayer({ plan }: { plan: BuildingPlan }) {
         {plan.decision}
         {plan.committee_date ? ` (${fmtDate(plan.committee_date)})` : ''}
       </span>
-      <a href={PLANS_APP_URL} target="_blank" rel="noreferrer">
+      <a href={planAppUrl(plan.plan_number)} target="_blank" rel="noreferrer">
         באפליקציית תוכניות הבינוי
       </a>
     </Popup>
