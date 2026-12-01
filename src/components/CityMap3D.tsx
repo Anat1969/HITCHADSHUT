@@ -9,7 +9,7 @@ import { applyMapLibre, LOOK, MAPLIBRE_OPTIONS } from '../lib/urban-standard/urb
 import { BLUE_LINE } from '../lib/labels'
 import { facadeImage } from '../lib/facade'
 import { landUseColor } from '../lib/mapColors'
-import { BUILDING_COLOR, inRing, modelFeatures, type BuildingPlan } from '../lib/buildingPlans'
+import { BUILDING_COLOR, inRing, modelFeatures, planAppUrl, type BuildingPlan } from '../lib/buildingPlans'
 
 maplibregl.setWorkerUrl(workerUrl)
 
@@ -65,6 +65,9 @@ export default function CityMap3D({ twin, view, focus, onPick, buildingPlans = [
   const [ready, setReady] = useState(false)
   const pickRef = useRef(onPick)
   pickRef.current = onPick
+  const bpRef = useRef(buildingPlans)
+  bpRef.current = buildingPlans
+  const popRef = useRef<maplibregl.Popup | null>(null)
 
   useEffect(() => {
     if (!el.current) return
@@ -183,6 +186,21 @@ export default function CityMap3D({ twin, view, focus, onPick, buildingPlans = [
         return b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity
       }
       const pick = (e: maplibregl.MapMouseEvent) => {
+        // Building plans come first (ענת, 01.12.2026): the blue line of a big renewal plan must not cover them.
+        const bl = ['building-model', 'building-fill'].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
+        const bh = bl.length ? map.queryRenderedFeatures(e.point, { layers: bl }) : []
+        const bpn = bh.map((f) => f.properties?.plan_number).find(Boolean)
+        if (bpn) {
+          const bp = bpRef.current.find((b) => b.plan_number === bpn)
+          const H = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+          popRef.current?.remove()
+          popRef.current = new maplibregl.Popup({ className: 'bp-pop', closeButton: true, maxWidth: '280px' })
+            .setLngLat(e.lngLat)
+            .setHTML(`<b>${H(bp?.title ?? bpn)}</b><span>תוכנית בינוי ${H(String(bpn).replace('תב/', ''))}${bp?.underlying_plan ? ` · לפי תוכנית ${H(bp.underlying_plan)}` : ''}</span>${bp?.decision ? `<span>${H(bp.decision)}</span>` : ''}<a href="${planAppUrl(String(bpn))}" target="_blank" rel="noreferrer">לתוכנית הבינוי, עם המודל וחוות הדעת</a>`)
+            .addTo(map)
+          return
+        }
+        popRef.current?.remove()
         const hits = map.queryRenderedFeatures(e.point, { layers: ['massing-approved', 'massing-planning', 'massing-after', 'boundary-fill'] })
         const vol = hits.find((f) => f.layer.id !== 'boundary-fill')
         const pns = hits.map((f) => String(f.properties?.plan_number ?? '')).filter(Boolean)
@@ -191,7 +209,7 @@ export default function CityMap3D({ twin, view, focus, onPick, buildingPlans = [
         pickRef.current(pn ? String(pn) : null)
       }
       map.on('click', pick)
-      for (const id of ['massing-approved', 'massing-planning', 'massing-after', 'boundary-fill']) {
+      for (const id of ['massing-approved', 'massing-planning', 'massing-after', 'boundary-fill', 'building-fill', 'building-model']) {
         map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer'))
         map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''))
       }
