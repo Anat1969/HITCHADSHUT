@@ -14,3 +14,7 @@ export const SHARE_IMAGE = `/og.png?v=${SHARE_VERSION}`
 
 // Municipal topics carry the Ashdod municipality logo, at the left corner of the top bar.
 export const CITY_URL = 'https://www.ashdod.muni.il'
+
+// "מדפיסים תוכנית" (Anat1969/HitchadshutHadpasa-GH): כל תוכנית כקובץ אחד להדפסה בתלת-ממד. מקבל את מספר התוכנית ב-?plan=.
+export const PRINT_URL = 'https://hitchadshut-hadpasa.vercel.app/'
+export const printUrl = (planNumber: string) => `${PRINT_URL}?plan=${encodeURIComponent(planNumber)}`

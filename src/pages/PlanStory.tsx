@@ -14,6 +14,7 @@ import TopBar from '../components/TopBar'
 import { embedUrl, mediaSrc } from '../lib/media'
 import { planNumberCandidates } from '../lib/data'
 import { LAND_USE } from '../lib/labels'
+import { printUrl } from '../lib/links'
 
 const MODES: { id: ViewMode; label: string; note: string }[] = [
   { id: 'today', label: 'היום', note: 'המבנים הקיימים סביב, וגבולות התוכנית בקו מקווקו. רוב המגרשים עוד לא בנויים.' },
@@ -364,6 +365,7 @@ export default function PlanStory() {
           <a href="#docs">מסמכים</a>
           <a href="#voice">שאלות</a>
           <Link to={`/city?focus=${encodeURIComponent(project.plan_number ?? story.plan_number)}`}>במודל העיר</Link>
+          <a href={printUrl(project.plan_number ?? story.plan_number)} target="_blank" rel="noopener">להדפסה בתלת-ממד</a>
         </nav>
 
         <section className="mag-stage" id="model" aria-label="המודל התלת-ממדי">
